@@ -282,9 +282,9 @@ async function getGoogleAuthToken(clientEmail: string, privateKeyRaw: string): P
 }
 
 /**
- * Parses CSV text to array of records
+ * Parses CSV/TSV text into normalized row objects (header keys + A..Z column letters)
  */
-function parseCsvRows(csvText: string, simMode: SimMode): PosRecord[] {
+function parseDelimitedTable(csvText: string): Record<string, string>[] {
   const lines = csvText.split(/\r?\n/).filter((l) => l.trim().length > 0);
   if (lines.length < 2) return [];
 
@@ -327,7 +327,8 @@ function parseCsvRows(csvText: string, simMode: SimMode): PosRecord[] {
   };
 
   const headers = parseLine(lines[0]).map((h) => h.toUpperCase().replace(/\s+/g, ' '));
-  const records: PosRecord[] = [];
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  const rows: Record<string, string>[] = [];
 
   for (let i = 1; i < lines.length; i++) {
     const values = parseLine(lines[i]);
@@ -337,20 +338,125 @@ function parseCsvRows(csvText: string, simMode: SimMode): PosRecord[] {
     });
 
     // Also support column index letters fallback (A, B, C...)
-    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
     values.forEach((v, idx) => {
       if (idx < alphabet.length) {
         rowObj[alphabet[idx]] = v;
       }
     });
 
+    rows.push(rowObj);
+  }
+
+  return rows;
+}
+
+/**
+ * Parses CSV/TSV text to array of PosRecord (CLIENTES / current month)
+ */
+function parseCsvRows(csvText: string, simMode: SimMode): PosRecord[] {
+  const rows = parseDelimitedTable(csvText);
+  const records: PosRecord[] = [];
+  for (const rowObj of rows) {
     const record = parseRowToRecord(rowObj, simMode);
     if (record) {
       records.push(record);
     }
   }
-
   return records;
+}
+
+export interface NovemberAccumulated {
+  taeCordobas: number;
+  sim: number;
+}
+
+/**
+ * Parses ACUMULADO_NOVIEMBRE CSV/TSV text into a Map keyed by 8-digit POS.
+ * Columns: POS (A), TAE (B, in USD), SIM (C).
+ */
+export function parseNovemberMap(csvText: string): Map<string, NovemberAccumulated> {
+  const rows = parseDelimitedTable(csvText);
+  const exchangeRate = parseFloat(process.env.EXCHANGE_RATE || '36.6243');
+  const map = new Map<string, NovemberAccumulated>();
+
+  for (const rowObj of rows) {
+    const pos = normalizePos(rowObj['POS'] ?? rowObj['A']);
+    if (!pos || pos === '00000000') continue;
+
+    const rawTae = parseCurrency(rowObj['TAE'] ?? rowObj['B']);
+    const taeCordobas = Math.round(rawTae * exchangeRate * 100) / 100;
+    const sim = parseNumber(rowObj['SIM'] ?? rowObj['MAYOR C$65'] ?? rowObj['C']);
+
+    const existing = map.get(pos);
+    if (existing) {
+      map.set(pos, {
+        taeCordobas: Math.round((existing.taeCordobas + taeCordobas) * 100) / 100,
+        sim: existing.sim + sim,
+      });
+    } else {
+      map.set(pos, { taeCordobas, sim });
+    }
+  }
+
+  return map;
+}
+
+/**
+ * Auto-discovers the ACUMULADO_NOVIEMBRE tab gid from a published Google Sheets /pub URL
+ */
+async function discoverNovemberCsvUrl(clientesCsvUrl: string): Promise<string | null> {
+  try {
+    const pubIndex = clientesCsvUrl.indexOf('/pub');
+    if (pubIndex === -1) return null;
+    const basePubUrl = clientesCsvUrl.slice(0, pubIndex);
+    const pubHtmlUrl = `${basePubUrl}/pubhtml`;
+
+    const res = await fetch(pubHtmlUrl, { next: { revalidate: 60 } });
+    if (!res.ok) return null;
+    const html = await res.text();
+
+    const matches = html.matchAll(/items\.push\(\{name:\s*"([^"]+)"[^}]*gid:\s*"([^"]+)"/g);
+    for (const m of matches) {
+      const tabName = m[1].toUpperCase();
+      const gid = m[2];
+      if (tabName.includes('NOVIEMBRE') || tabName.includes('NOV')) {
+        return `${basePubUrl}/pub?gid=${encodeURIComponent(gid)}&single=true&output=tsv`;
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Merges November accumulated TAE & SIM into December/current records by POS key
+ */
+function mergeNovemberData(
+  records: PosRecord[],
+  novMap: Map<string, NovemberAccumulated> | null
+): PosRecord[] {
+  if (!novMap || novMap.size === 0) {
+    return records;
+  }
+
+  return records.map((record) => {
+    const nov = novMap.get(record.pos);
+    const taeNoviembre = nov ? nov.taeCordobas : 0;
+    const simNoviembre = nov ? nov.sim : 0;
+    const taeDiciembre = record.taeActual;
+    const simDiciembre = record.simActual;
+
+    return {
+      ...record,
+      taeNoviembre,
+      taeDiciembre,
+      simNoviembre,
+      simDiciembre,
+      taeActual: Math.round((taeDiciembre + taeNoviembre) * 100) / 100,
+      simActual: simDiciembre + simNoviembre,
+    };
+  });
 }
 
 /**
@@ -438,26 +544,55 @@ export async function getPdrData(): Promise<{ records: PosRecord[]; classifiedCo
 
   const sheetId = process.env.GOOGLE_SHEET_ID || '14lONUMysN2Zhh295ahKEcIi3FAtKSncGf0lfaUPG58';
   const tabName = process.env.GOOGLE_SHEET_TAB || 'TAE KPI';
+  const novTabName = process.env.GOOGLE_SHEET_NOV_TAB || 'ACUMULADO_NOVIEMBRE';
   const simMode = (process.env.SIM_CALCULATION_MODE as SimMode) || 'MAYOR_65';
   const saEmail = process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL;
   const saKey = process.env.GOOGLE_PRIVATE_KEY;
   const apiKey = process.env.GOOGLE_API_KEY;
   const csvUrl = process.env.GOOGLE_SHEET_CSV_URL;
+  const novCsvUrlEnv = process.env.GOOGLE_SHEET_NOV_CSV_URL;
 
   let loadedRecords: PosRecord[] | null = null;
+  let novemberMap: Map<string, NovemberAccumulated> | null = null;
+
+  const fetchTextIfValidCsv = async (url: string): Promise<string | null> => {
+    try {
+      const res = await fetch(url, { next: { revalidate: 60 } });
+      if (!res.ok) return null;
+      const text = await res.text();
+      if (!text.trim().startsWith('<!DOCTYPE') && !text.trim().startsWith('<html')) {
+        return text;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  };
 
   // 1. Try Public CSV or Custom URL (Easiest and most direct method)
   if (csvUrl) {
     try {
-      const res = await fetch(csvUrl, { next: { revalidate: 60 } });
-      if (res.ok) {
-        const text = await res.text();
-        // Check if response is actually CSV and not an HTML error page
-        if (!text.trim().startsWith('<!DOCTYPE') && !text.trim().startsWith('<html')) {
-          loadedRecords = parseCsvRows(text, simMode);
-          if (loadedRecords.length > 0) {
-            console.log(`Successfully loaded ${loadedRecords.length} records via CSV URL.`);
-          }
+      const novUrlPromise = novCsvUrlEnv
+        ? Promise.resolve(novCsvUrlEnv)
+        : discoverNovemberCsvUrl(csvUrl);
+
+      const [clientesText, novUrl] = await Promise.all([
+        fetchTextIfValidCsv(csvUrl),
+        novUrlPromise,
+      ]);
+
+      if (clientesText) {
+        loadedRecords = parseCsvRows(clientesText, simMode);
+        if (loadedRecords.length > 0) {
+          console.log(`Successfully loaded ${loadedRecords.length} records via CSV URL.`);
+        }
+      }
+
+      if (novUrl) {
+        const novText = await fetchTextIfValidCsv(novUrl);
+        if (novText) {
+          novemberMap = parseNovemberMap(novText);
+          console.log(`Successfully loaded ${novemberMap.size} November records via CSV URL.`);
         }
       }
     } catch (err) {
@@ -488,21 +623,28 @@ export async function getPdrData(): Promise<{ records: PosRecord[]; classifiedCo
 
   // 4. Try automatic public Google Sheets CSV export
   if (!loadedRecords && sheetId) {
-    try {
-      const directCsvUrl = `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(tabName)}`;
-      const res = await fetch(directCsvUrl, { next: { revalidate: 60 } });
-      if (res.ok) {
-        const text = await res.text();
-        if (!text.trim().startsWith('<!DOCTYPE') && !text.trim().startsWith('<html')) {
-          loadedRecords = parseCsvRows(text, simMode);
-        }
-      }
-    } catch {
-      // Fallback silently to simulated data
+    const directCsvUrl = `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(tabName)}`;
+    const text = await fetchTextIfValidCsv(directCsvUrl);
+    if (text) {
+      loadedRecords = parseCsvRows(text, simMode);
     }
   }
 
-  // 4. Default / Fallback to robust simulated data
+  // Fallback for November via gviz if not loaded yet and sheetId exists
+  if (loadedRecords && !novemberMap && sheetId) {
+    const directNovUrl = `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(novTabName)}`;
+    const novText = await fetchTextIfValidCsv(directNovUrl);
+    if (novText) {
+      novemberMap = parseNovemberMap(novText);
+    }
+  }
+
+  // Merge November accumulated data into December/current records by POS key
+  if (loadedRecords && loadedRecords.length > 0 && novemberMap) {
+    loadedRecords = mergeNovemberData(loadedRecords, novemberMap);
+  }
+
+  // 5. Default / Fallback to robust simulated data
   const finalRecords = loadedRecords && loadedRecords.length > 0 ? loadedRecords : FALLBACK_POS_DATA;
   const classifiedCount = calculateClassifiedCount(finalRecords);
 

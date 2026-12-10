@@ -195,6 +195,10 @@ export interface PosRecord {
   categoria: CategoryType;
   taeActual: number;
   simActual: number;
+  taeNoviembre?: number;
+  taeDiciembre?: number;
+  simNoviembre?: number;
+  simDiciembre?: number;
   sucursal: string;
   departamento: DepartmentType;
   zona: ZoneType;
@@ -332,6 +336,19 @@ export function getClientWhatsAppShareMessage(record: PosRecord, webUrl?: string
   const link = webUrl || `https://claronavidadmmc.vercel.app?pos=${posClean}`;
   const urlSection = `\n📲 *Consultá tu avance interactivo en vivo aquí:*\n${link}\n`;
 
+  const hasMonthlyBreakdown =
+    record.taeNoviembre !== undefined &&
+    record.taeDiciembre !== undefined &&
+    record.simNoviembre !== undefined &&
+    record.simDiciembre !== undefined;
+
+  const taeBreakdownLine = hasMonthlyBreakdown
+    ? `\n   _(Nov: ${formatCordobas(record.taeNoviembre!)} + Dic: ${formatCordobas(record.taeDiciembre!)})_`
+    : '';
+  const simBreakdownLine = hasMonthlyBreakdown
+    ? `\n   _(Nov: ${record.simNoviembre!} + Dic: ${record.simDiciembre!})_`
+    : '';
+
   return `🎄 *EL RETO NAVIDEÑO CLARO 2026* 🎄
 *M&M Comunicaciones S.A.* — Distribuidor Autorizado
 
@@ -342,9 +359,9 @@ Estimado(a) *${record.cliente}*, te compartimos el avance oficial de tu Punto de
 ⭐ *Categoría:* ${record.categoria}
 ⏳ *Días restantes:* ${daysLeft} días para el cierre (31 Dic 2026)
 
-📊 *ESTADO DE TUS METAS:*
-📱 *TAE:* ${formatCordobas(record.taeActual)} de ${formatCordobas(targetTae)} (*${pctTae}%*)
-💳 *SIMs (> C$65):* ${record.simActual} de ${targetSim} SIMs (*${pctSim}%*)
+📊 *ESTADO DE TUS METAS (ACUMULADO NOV + DIC):*
+📱 *TAE:* ${formatCordobas(record.taeActual)} de ${formatCordobas(targetTae)} (*${pctTae}%*)${taeBreakdownLine}
+💳 *SIMs (> C$65):* ${record.simActual} de ${targetSim} SIMs (*${pctSim}%*)${simBreakdownLine}
 
 ${statusSection}
 🏆 *PREMIOS DE TU CATEGORÍA (${record.categoria}):*

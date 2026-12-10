@@ -317,6 +317,15 @@ export function PosResultCard({ record, onReset }: PosResultCardProps) {
                 </div>
               </div>
 
+              {record.taeNoviembre !== undefined && record.taeDiciembre !== undefined && (
+                <div className="mt-1.5 text-[11px] text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <span className="font-semibold text-slate-600">Detalle acumulado:</span>
+                  <span>Noviembre: <strong>{formatCordobas(record.taeNoviembre)}</strong></span>
+                  <span>+</span>
+                  <span>Diciembre: <strong>{formatCordobas(record.taeDiciembre)}</strong></span>
+                </div>
+              )}
+
               {/* Suggested daily pace TAE */}
               {missingTae > 0 && (
                 <div className="mt-2.5 pt-2 border-t border-slate-200/70 text-xs font-medium text-slate-700 flex items-center gap-1.5">
@@ -382,6 +391,15 @@ export function PosResultCard({ record, onReset }: PosResultCardProps) {
                   )}
                 </div>
               </div>
+
+              {record.simNoviembre !== undefined && record.simDiciembre !== undefined && (
+                <div className="mt-1.5 text-[11px] text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <span className="font-semibold text-slate-600">Detalle acumulado:</span>
+                  <span>Noviembre: <strong>{record.simNoviembre} SIMs</strong></span>
+                  <span>+</span>
+                  <span>Diciembre: <strong>{record.simDiciembre} SIMs</strong></span>
+                </div>
+              )}
 
               {/* Suggested pace SIM */}
               {missingSim > 0 && (
