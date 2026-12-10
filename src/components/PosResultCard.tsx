@@ -52,7 +52,7 @@ export function PosResultCard({ record, onReset }: PosResultCardProps) {
   const hasDesbalance = (isTaeDone && !isSimDone) || (!isTaeDone && isSimDone);
 
   const isInactive = record.estado === 'INACTIVO';
-  const isSimInactive = record.activandoSim === 'INACTIVO';
+  const isSimInactive = record.activandoSim === 'INACTIVO' && simActual === 0;
 
   const currentWebUrl =
     typeof window !== 'undefined'
@@ -259,7 +259,7 @@ export function PosResultCard({ record, onReset }: PosResultCardProps) {
             <div className="p-3 rounded-lg bg-amber-100 border border-amber-300 text-amber-900 text-xs flex items-center gap-2">
               <span>💳</span>
               <span>
-                <strong>Alerta SIM:</strong> La función de activación de SIM figura inactiva. Verificá con Cristian Rojas o tu supervisor de zona.
+                <strong>Alerta SIM:</strong> Aún no registrás activaciones de SIM (&gt; C$65) en el período. Verificá con {orderInfo.executive.name} o tu supervisor de zona.
               </span>
             </div>
           )}
