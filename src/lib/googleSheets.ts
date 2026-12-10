@@ -411,7 +411,7 @@ async function discoverNovemberCsvUrl(clientesCsvUrl: string): Promise<string | 
     const basePubUrl = clientesCsvUrl.slice(0, pubIndex);
     const pubHtmlUrl = `${basePubUrl}/pubhtml`;
 
-    const res = await fetch(pubHtmlUrl, { next: { revalidate: 60 } });
+    const res = await fetch(pubHtmlUrl, { cache: 'no-store' });
     if (!res.ok) return null;
     const html = await res.text();
 
@@ -549,7 +549,15 @@ export async function getPdrData(): Promise<{ records: PosRecord[]; classifiedCo
   const saEmail = process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL;
   const saKey = process.env.GOOGLE_PRIVATE_KEY;
   const apiKey = process.env.GOOGLE_API_KEY;
-  const csvUrl = process.env.GOOGLE_SHEET_CSV_URL;
+  const DEFAULT_CLIENTES_TSV =
+    'https://docs.google.com/spreadsheets/d/e/2PACX-1vRJDSFdSWjNRQfyM098gC_AeBlQLkXN0ca-nyb9onsb_0FNq6S5RvUCxytQ7k8Sn7b6Ap0iyeEYyKgx/pub?gid=0&single=true&output=tsv';
+  const DEFAULT_NOV_TSV =
+    'https://docs.google.com/spreadsheets/d/e/2PACX-1vRJDSFdSWjNRQfyM098gC_AeBlQLkXN0ca-nyb9onsb_0FNq6S5RvUCxytQ7k8Sn7b6Ap0iyeEYyKgx/pub?gid=1854502268&single=true&output=tsv';
+
+  const rawCsvUrl = process.env.GOOGLE_SHEET_CSV_URL || DEFAULT_CLIENTES_TSV;
+  const csvUrl = rawCsvUrl.includes('/pubhtml')
+    ? `${rawCsvUrl.slice(0, rawCsvUrl.indexOf('/pubhtml'))}/pub?gid=0&single=true&output=tsv`
+    : rawCsvUrl;
   const novCsvUrlEnv = process.env.GOOGLE_SHEET_NOV_CSV_URL;
 
   let loadedRecords: PosRecord[] | null = null;
@@ -557,7 +565,7 @@ export async function getPdrData(): Promise<{ records: PosRecord[]; classifiedCo
 
   const fetchTextIfValidCsv = async (url: string): Promise<string | null> => {
     try {
-      const res = await fetch(url, { next: { revalidate: 60 } });
+      const res = await fetch(url, { cache: 'no-store' });
       if (!res.ok) return null;
       const text = await res.text();
       if (!text.trim().startsWith('<!DOCTYPE') && !text.trim().startsWith('<html')) {
@@ -574,7 +582,7 @@ export async function getPdrData(): Promise<{ records: PosRecord[]; classifiedCo
     try {
       const novUrlPromise = novCsvUrlEnv
         ? Promise.resolve(novCsvUrlEnv)
-        : discoverNovemberCsvUrl(csvUrl);
+        : discoverNovemberCsvUrl(csvUrl).then((discovered) => discovered || DEFAULT_NOV_TSV);
 
       const [clientesText, novUrl] = await Promise.all([
         fetchTextIfValidCsv(csvUrl),
